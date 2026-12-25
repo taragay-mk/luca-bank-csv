@@ -1,0 +1,31 @@
+# Yerel kural dosyası örneği.
+# Kullanmak için bu dosyayı `rules.local.yaml` olarak kopyalayıp düzenleyin.
+# `rules.local.yaml` dosyası .gitignore ile hariç tutulmuştur.
+#
+# Kullanılabilir şablon değişkenleri:
+#   {party}    - Ayıklanan karşı taraf / firma / kişi adı
+#   {period}   - Ayıklanan dönem (ör. 2026 KASIM)
+#   {account}  - Ayıklanan hesap numarası (virman vb.)
+#   {fx_rate}  - Varsa döviz alış/satış kuru ifadesi
+#   {cleaned}  - Temizlenmiş açıklama
+#   {raw}      - Ham açıklama
+#   {doc_no}   - Evrak / işlem numarası
+
+overrides:
+  - name: KIRA_ODEMESI
+    match_type: regex
+    pattern: 'KİRA\s+BEDELİ|KIRA\s+BEDELI'
+    direction: out
+    template: "{party} - İŞYERİ KİRA ÖDEMESİ"
+
+  - name: VERGI_ODEMESI
+    match_type: contains
+    pattern: "VERGİ DAİRESİ"
+    direction: out
+    template: "GİB - VERGİ ÖDEMESİ"
+
+  - name: CUSTOM_ABONELIK
+    match_type: contains
+    pattern: "ÖRNEK TELEKOM"
+    direction: out
+    template: "ÖRNEK TELEKOM A.Ş. - İNTERNET FATURA ÖDEMESİ"

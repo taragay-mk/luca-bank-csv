@@ -1,0 +1,30 @@
+# Real bank statements & generated outputs
+*.xlsx
+*.xls
+*.pdf
+*.csv
+input/
+output/
+
+# Local rule overrides (may contain client names)
+rules.local.yaml
+
+# Python / virtualenv / tooling
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
