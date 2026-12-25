@@ -145,3 +145,21 @@ def test_cp1254_formatter_handles_symbols_emoji_and_long_float_doc_no(tmp_path: 
     out_path = tmp_path / "safe.csv"
     write_luca_csv(rows, out_path)
     assert out_path.read_bytes().decode(ENCODING) == decoded
+
+
+def test_formatter_outputs_edefter_safe_rows() -> None:
+    rows = [
+        ProcessedTransaction(
+            date=date(2026, 12, 15),
+            amount=Decimal("500.00"),
+            doc_no="123<456>&789\x02{0}.0",
+            description="A&B <TEST> {FİRMA}\x02\ufeff\u200b ödeme | not",
+            matched_rule="HAVALE",
+        )
+    ]
+    decoded = render_luca_csv(rows).decode(ENCODING).strip().split("\r\n")
+    cols = decoded[1].split(";")
+    assert cols[2] == "1234567890"
+    assert "A ve B" in cols[3]
+    for ch in ("<", ">", "&", "{", "}", "|", "\x02", "\ufeff", "\u200b"):
+        assert ch not in cols[3]

@@ -8,9 +8,14 @@ from luca_bank_csv.core.cleaner import (
     clean_doc_no,
     clean_text,
     extract_fx_rate,
+    is_edefter_safe,
     normalize_doc_no,
+    normalize_symbols,
     normalize_whitespace,
     remove_noise,
+    sanitize_text,
+    strip_control_chars,
+    strip_edefter_forbidden,
     strip_sql_forbidden,
     truncate_with_fx,
 )
@@ -71,6 +76,7 @@ def test_clean_doc_no_removes_dot_zero_scientific_and_sql_chars() -> None:
 
 
 def test_cp1254_normalization_symbols_and_emoji() -> None:
+    assert normalize_symbols("kayıt…") == "kayıt..."
     raw = "Ödeme 1.250 ₺ – 100 € — ‘test’ “kayıt”… 🚀🎉"
     cleaned = clean_text(raw)
     assert "₺" not in cleaned
@@ -83,8 +89,9 @@ def test_cp1254_normalization_symbols_and_emoji() -> None:
     assert "TL" in cleaned
     assert "EUR" in cleaned
     assert "test" in cleaned
-    assert "kayıt..." in cleaned
+    assert "kayıt" in cleaned
     cleaned.encode("cp1254")
+    assert is_edefter_safe(cleaned)
 
 
 def test_extract_fx_rate_sell_and_buy() -> None:
@@ -130,3 +137,49 @@ def test_clean_text_end_to_end_sql_and_fx() -> None:
     assert "LTD. ŞTİ." in cleaned
     assert "Döviz Alış Kur: 45,1234" in cleaned
     assert "TR000001500000000000000001" not in cleaned
+    assert is_edefter_safe(cleaned)
+
+
+def test_edefter_control_and_xml_chars_removed() -> None:
+    raw = (
+        "A&B <TEST> {ODEME} [2026] ~not `ref` ^1 | "
+        "kontrol\x00\x02\x0b\x0c\x1f\x7f\x85\ufeff\u200b\ufffd"
+    )
+    cleaned = clean_text(raw)
+    assert is_edefter_safe(cleaned)
+    assert "A ve B" in cleaned
+    assert "TEST" in cleaned
+    assert "ODEME" in cleaned
+    assert "2026" in cleaned
+    for forbidden in (
+        "<",
+        ">",
+        "&",
+        "{",
+        "}",
+        "[",
+        "]",
+        "~",
+        "`",
+        "^",
+        "|",
+        "\x00",
+        "\x02",
+        "\ufffd",
+    ):
+        assert forbidden not in cleaned
+
+
+def test_edefter_amp_and_xml_helpers() -> None:
+    assert strip_control_chars("ab\x00\x02\x1f\u200b\ufeffcd") == "abcd"
+    assert strip_edefter_forbidden("A&B", replace_amp_with_ve=True) == "A ve B"
+    assert strip_edefter_forbidden("A.Ş. & LTD.", replace_amp_with_ve=True) == "A.Ş. ve LTD."
+    assert strip_edefter_forbidden("A && B", replace_amp_with_ve=True) == "A ve B"
+    assert strip_edefter_forbidden("a<b>c|d", replace_amp_with_ve=True) == "a b c d"
+    assert sanitize_text("& ÖRNEK &") == "ÖRNEK"
+    assert clean_doc_no("123<456>&789\x02{0}%.0") == "1234567890"
+    assert is_edefter_safe("A.Ş. - Döviz Satış Kur: 49,8219 (12/2026)")
+    assert not is_edefter_safe("A & B")
+    assert not is_edefter_safe("TEST {1}")
+    assert not is_edefter_safe("BAD\x02CHAR")
+    assert not is_edefter_safe("TAG<1>")
