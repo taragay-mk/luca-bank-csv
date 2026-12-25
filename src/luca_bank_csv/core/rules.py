@@ -12,13 +12,12 @@ import yaml
 
 from luca_bank_csv.core.cleaner import (
     MAX_DESCRIPTION_LENGTH,
-    _strip_edge_punct,
     apply_abbreviations,
     clean_text,
     extract_fx_rate,
-    normalize_whitespace,
     remove_noise,
-    strip_sql_forbidden,
+    sanitize_text,
+    strip_edge_punct,
     tr_lower,
     truncate_with_fx,
 )
@@ -160,7 +159,7 @@ def _extract_period(text: str) -> str:
     match = _PERIOD_RE.search(text)
     if not match:
         return ""
-    return normalize_whitespace(match.group(1)).upper()
+    return sanitize_text(match.group(1)).upper()
 
 
 def _extract_party(text: str) -> str:
@@ -193,7 +192,7 @@ def _extract_party(text: str) -> str:
     body = apply_abbreviations(body)
     body = remove_noise(body)
     body = _PERIOD_RE.sub("", body)
-    return _strip_edge_punct(normalize_whitespace(strip_sql_forbidden(body)))
+    return strip_edge_punct(sanitize_text(body))
 
 
 def _extract_account_no(text: str) -> str:

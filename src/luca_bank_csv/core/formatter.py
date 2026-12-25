@@ -12,6 +12,7 @@ from luca_bank_csv.core.cleaner import (
     MAX_DESCRIPTION_LENGTH,
     clean_doc_no,
     sanitize_cp1254,
+    strip_control_chars,
     truncate_with_fx,
 )
 
@@ -107,7 +108,12 @@ def write_review_csv(rows: list[ProcessedTransaction], main_output_path: Path) -
         doc_no = clean_doc_no(tx.doc_no)
         desc = truncate_with_fx(tx.description, max_len=MAX_DESCRIPTION_LENGTH)
         raw_desc = sanitize_cp1254(
-            tx.raw_description.replace("\r", " ").replace("\n", " ").replace(DELIMITER, " ").strip()
+            strip_control_chars(
+                tx.raw_description.replace("\r", " ")
+                .replace("\n", " ")
+                .replace(DELIMITER, " ")
+                .strip()
+            )
         )
         rule = sanitize_cp1254(tx.matched_rule)
         lines.append(DELIMITER.join((date_str, amount_str, doc_no, desc, raw_desc, rule)))
