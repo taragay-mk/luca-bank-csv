@@ -1,6 +1,6 @@
 # luca-bank-csv
 
-Türkiye bankalarına ait hesap ekstrelerini (başlangıçta **VakıfBank Excel/CSV**; ileride diğer bankalar ve `pdfplumber` ile PDF desteği için genişletilebilir mimari) **Luca MMP** otomatik banka aktarımı ile tam uyumlu, hatasız **4 sütunlu CSV** dosyalarına dönüştüren Python CLI aracı.
+Türkiye bankalarına ait hesap ekstrelerini (Excel/CSV; diğer bankalar ve `pdfplumber` ile PDF desteği için genişletilebilir ayrıştırıcı mimarisi) **Luca MMP** otomatik banka aktarımı ile tam uyumlu, hatasız **4 sütunlu CSV** dosyalarına dönüştüren Python CLI aracı.
 
 ## Özellikler
 
@@ -60,7 +60,7 @@ Sanal ortamı elle etkinleştirmek istemezseniz:
 
 ```bash
 uv sync --extra dev
-uv run luca-csv input/vakifbank_ekstre.xlsx
+uv run luca-csv input/banka_ekstre.xlsx
 ```
 
 ### Alternatif: `pip` ile kurulum
@@ -85,32 +85,32 @@ uv pip install -e ".[pdf]"
 
 ```bash
 # Temel kullanım (çıktı varsayılan olarak ./output dizinine yazılır)
-luca-csv input/vakifbank_ekstre.xlsx
+luca-csv input/banka_ekstre.xlsx
 
 # Hedef dizin belirterek
-luca-csv input/vakifbank_ekstre.xlsx -o output/2026-12
+luca-csv input/banka_ekstre.xlsx -o output/2026-12
 
 # Eşleşmeyen (UNMATCHED) satırları inceleme dosyasına ayırarak
-luca-csv input/vakifbank_ekstre.xlsx -o output/ --review
+luca-csv input/banka_ekstre.xlsx -o output/ --review
 ```
 
 ### Windows 11 (PowerShell)
 
 ```powershell
 # Temel kullanım
-luca-csv .\input\vakifbank_ekstre.xlsx
+luca-csv .\input\banka_ekstre.xlsx
 
 # Hedef dizin belirterek
-luca-csv .\input\vakifbank_ekstre.xlsx -o .\output\2026-12
+luca-csv .\input\banka_ekstre.xlsx -o .\output\2026-12
 
 # Eşleşmeyen (UNMATCHED) satırları inceleme dosyasına ayırarak
-luca-csv .\input\vakifbank_ekstre.xlsx -o .\output\ --review
+luca-csv .\input\banka_ekstre.xlsx -o .\output\ --review
 ```
 
 Örnek terminal özeti:
 
 ```text
-Banka     : VakıfBank
+Banka     : Örnek Banka
 IBAN      : TR000001500000000000000001
 Çıktı     : output/20261215_TR000001500000000000000001_001.csv
 Toplam    : 12 satır
@@ -132,7 +132,7 @@ cp rules.local.example.yaml rules.local.yaml
 
 `rules.local.yaml` dosyası `.gitignore` içinde tanımlıdır. Dosyada tanımlı `overrides` kuralları yerleşik kurallardan önce çalışır.
 
-## Desteklenen VakıfBank İşlemleri
+## Desteklenen Banka İşlemleri
 
 - `Batch Yatan` (`POS_BATCH`)
 - `Batch Komisyonu` (`POS_KOMISYON`)
@@ -157,7 +157,7 @@ src/luca_bank_csv/
 └── parsers/
     ├── base.py           # BankParser arayüzü ve veri modelleri
     ├── detector.py       # Banka ve dosya biçimi algılayıcı
-    └── vakifbank.py      # VakıfBank Excel/CSV ayrıştırıcısı
+    └── vakifbank.py      # İlk banka Excel/CSV ayrıştırıcısı (yeni bankalar eklenebilir)
 ```
 
 ## Testler
