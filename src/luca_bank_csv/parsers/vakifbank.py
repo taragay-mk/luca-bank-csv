@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import csv
+import io
 import re
+import zipfile
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -30,6 +32,14 @@ _SUMMARY_ROW_PREFIXES = (
     "BAKIYE",
 )
 _CSV_ENCODINGS = ("utf-8-sig", "cp1254", "iso-8859-9", "utf-8")
+MAX_FILE_BYTES = 50 * 1024 * 1024
+MAX_ZIP_ENTRIES = 500
+MAX_ZIP_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
+MAX_ROWS = 200_000
+
+
+class StatementLimitError(ValueError):
+    """Raised when an input file violates size, archive, or row safety limits."""
 
 
 def _ascii_header(value: Any) -> str:
@@ -51,20 +61,61 @@ def _ascii_header(value: Any) -> str:
     return text.translate(translation)
 
 
+def _validate_file_size(path: Path) -> None:
+    if path.stat().st_size > MAX_FILE_BYTES:
+        raise StatementLimitError(
+            f"Dosya boyutu limiti ({MAX_FILE_BYTES // (1024 * 1024)} MB) aşıldı: {path.name}"
+        )
+
+
+def _validate_xlsx_zip(path: Path) -> None:
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            infos = zf.infolist()
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise StatementLimitError(f"Geçersiz veya bozuk Excel dosyası: {path.name}") from exc
+
+    if len(infos) > MAX_ZIP_ENTRIES:
+        raise StatementLimitError(
+            f"Excel arşivinde çok fazla girdi var ({len(infos)} > {MAX_ZIP_ENTRIES}): {path.name}"
+        )
+
+    total_uncompressed = 0
+    for info in infos:
+        if info.flag_bits & 0x1:
+            raise StatementLimitError(f"Şifreli Excel dosyası desteklenmiyor: {path.name}")
+        if info.file_size < 0:
+            raise StatementLimitError(f"Geçersiz ZIP girdi boyutu: {path.name}")
+        total_uncompressed += info.file_size
+        if total_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES:
+            raise StatementLimitError(
+                f"Excel açılmış boyut limiti ({MAX_ZIP_UNCOMPRESSED_BYTES // (1024 * 1024)} MB) "
+                f"aşıldı: {path.name}"
+            )
+
+
 def _read_rows_xlsx(path: Path) -> list[list[Any]]:
     import openpyxl
 
+    _validate_file_size(path)
+    _validate_xlsx_zip(path)
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
     try:
         ws = wb.active
         if ws is None:
             return []
-        return [list(row) for row in ws.iter_rows(values_only=True)]
+        rows: list[list[Any]] = []
+        for row in ws.iter_rows(values_only=True):
+            rows.append(list(row))
+            if len(rows) > MAX_ROWS:
+                raise StatementLimitError(f"Excel satır limiti ({MAX_ROWS}) aşıldı: {path.name}")
+        return rows
     finally:
         wb.close()
 
 
 def _read_rows_csv(path: Path) -> list[list[Any]]:
+    _validate_file_size(path)
     raw_bytes = path.read_bytes()
     content: str | None = None
     for encoding in _CSV_ENCODINGS:
@@ -74,12 +125,16 @@ def _read_rows_csv(path: Path) -> list[list[Any]]:
         except UnicodeDecodeError:
             continue
     if content is None:
-        content = raw_bytes.decode("cp1254", errors="replace")
+        raise ValueError(f"CSV kodlaması okunamadı (UTF-8 veya CP1254 bekleniyor): {path.name}")
 
     sample = content[:4096]
     delimiter = ";" if sample.count(";") >= sample.count(",") else ","
-    reader = csv.reader(content.splitlines(), delimiter=delimiter)
-    return [list(row) for row in reader]
+    rows: list[list[Any]] = []
+    for row in csv.reader(io.StringIO(content, newline=""), delimiter=delimiter):
+        rows.append(list(row))
+        if len(rows) > MAX_ROWS:
+            raise StatementLimitError(f"CSV satır limiti ({MAX_ROWS}) aşıldı: {path.name}")
+    return rows
 
 
 def _read_rows(path: Path) -> list[list[Any]]:
@@ -238,6 +293,8 @@ class VakifbankParser(BankParser):
     def can_parse(self, path: Path) -> bool:
         try:
             rows = _read_rows(path)
+        except StatementLimitError:
+            raise
         except Exception:
             return False
 
@@ -271,7 +328,7 @@ class VakifbankParser(BankParser):
         iban, account_no, currency = _extract_metadata(rows, header_idx)
         transactions: list[RawTransaction] = []
 
-        for row in rows[header_idx + 1 :]:
+        for row_idx, row in enumerate(rows[header_idx + 1 :], start=header_idx + 2):
             if _is_summary_or_blank(row, col_map):
                 continue
 
@@ -280,11 +337,19 @@ class VakifbankParser(BankParser):
             if tx_date is None or amount is None:
                 continue
 
-            direction = _ascii_header(_cell(row, col_map.get("direction")))
-            if direction in ("B", "BORC") and amount > Decimal(0):
-                amount = -amount
-            elif direction in ("A", "ALACAK") and amount < Decimal(0):
-                amount = abs(amount)
+            if "direction" in col_map:
+                raw_dir = _cell(row, col_map["direction"])
+                direction = _ascii_header(raw_dir)
+                if direction in ("B", "BORC"):
+                    if amount > Decimal(0):
+                        amount = -amount
+                elif direction in ("A", "ALACAK"):
+                    if amount < Decimal(0):
+                        amount = abs(amount)
+                else:
+                    raise ValueError(
+                        f"Satır {row_idx}: geçersiz veya eksik B/A yön kodu ({raw_dir!r})."
+                    )
 
             raw_doc_no = _cell(row, col_map.get("doc_no"))
             if raw_doc_no is None or str(raw_doc_no).strip() == "":

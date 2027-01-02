@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import zipfile
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
 import openpyxl
+import pytest
 
 from luca_bank_csv.cli import main as cli_main
 from luca_bank_csv.core.formatter import ENCODING
-from luca_bank_csv.core.rules import RuleEngine
+from luca_bank_csv.core.rules import RuleEngine, load_local_rules
+from luca_bank_csv.parsers.base import parse_amount
 from luca_bank_csv.parsers.detector import detect_parser
 from luca_bank_csv.parsers.vakifbank import VakifbankParser
 
@@ -293,3 +296,74 @@ def test_cli_end_to_end_and_review_file(tmp_path: Path, capsys) -> None:
     exit_code2 = cli_main([str(xlsx_path), "-o", str(out_dir)])
     assert exit_code2 == 0
     assert (out_dir / "20261215_TR000001500000000000000001_002.csv").is_file()
+
+
+def test_parser_hardening_limits_direction_and_non_finite(tmp_path: Path) -> None:
+    for bad in (float("inf"), float("-inf"), Decimal("NaN"), Decimal("Infinity"), "NaN", "inf"):
+        with pytest.raises(ValueError, match="Sonlu olmayan"):
+            parse_amount(bad)
+
+    corrupt = tmp_path / "corrupt.xlsx"
+    corrupt.write_bytes(b"not a zip")
+    with pytest.raises(ValueError, match="bozuk Excel"):
+        detect_parser(corrupt)
+
+    bomb = tmp_path / "many.xlsx"
+    with zipfile.ZipFile(bomb, "w") as zf:
+        for i in range(505):
+            zf.writestr(f"e{i}.xml", b"<a/>")
+    with pytest.raises(ValueError, match="çok fazla girdi"):
+        detect_parser(bomb)
+
+    bad_dir_csv = tmp_path / "bad_dir.csv"
+    bad_dir_csv.write_bytes(
+        (
+            "HESAP NO;İŞLEM TARİHİ;B/A;TUTAR;AÇIKLAMA\r\n"
+            "00158007300000002;15.12.2026;X;100,00;Test\r\n"
+        ).encode(ENCODING)
+    )
+    with pytest.raises(ValueError, match="B/A"):
+        VakifbankParser().parse(bad_dir_csv)
+
+    multiline_csv = tmp_path / "multi.csv"
+    multiline_csv.write_bytes(
+        (
+            "HESAP NO;İŞLEM TARİHİ;TUTAR;AÇIKLAMA\r\n"
+            '00158007300000002;15.12.2026;250,00;"Satır 1\nSatır 2"\r\n'
+        ).encode(ENCODING)
+    )
+    stmt = VakifbankParser().parse(multiline_csv)
+    assert len(stmt.transactions) == 1
+    assert "Satır 2" in stmt.transactions[0].description
+
+
+def test_rules_and_cli_hardening(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        load_local_rules(tmp_path / "missing.yaml")
+
+    bad_regex = tmp_path / "bad_regex.yaml"
+    bad_regex.write_text(
+        'overrides:\n  - name: BAD\n    pattern: "[unclosed"\n    template: "{cleaned}"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="regex"):
+        load_local_rules(bad_regex)
+
+    # Format string attribute traversal is not evaluated.
+    safe_tpl = tmp_path / "tpl.yaml"
+    safe_tpl.write_text(
+        'overrides:\n  - name: SAFE\n    match_type: contains\n    pattern: "TEST"\n'
+        '    template: "{cleaned.__class__} {cleaned}"\n',
+        encoding="utf-8",
+    )
+    engine = RuleEngine.from_file(safe_tpl)
+    desc, tag = engine.apply("TEST ODEME", Decimal("10.00"))
+    assert tag == "SAFE"
+    assert "cleaned.__class__" in desc
+    assert "class str" not in desc
+
+    # --output-dir pointing to an existing file returns exit code 1.
+    out_file = tmp_path / "not_a_dir"
+    out_file.write_text("x", encoding="utf-8")
+    xlsx_path = _build_synthetic_vakifbank_xlsx(tmp_path / "ok.xlsx")
+    assert cli_main([str(xlsx_path), "-o", str(out_file)]) == 1

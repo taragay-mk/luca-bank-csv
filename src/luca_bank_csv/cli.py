@@ -6,6 +6,8 @@ import argparse
 import sys
 from pathlib import Path
 
+import yaml
+
 from luca_bank_csv import __version__
 from luca_bank_csv.core.formatter import resolve_output_path, write_luca_csv, write_review_csv
 from luca_bank_csv.core.rules import RuleEngine
@@ -59,6 +61,8 @@ def run(
     rules_path: Path | None = None,
 ) -> int:
     """Execute the statement conversion workflow and print summary."""
+    if output_dir.exists() and not output_dir.is_dir():
+        raise ValueError(f"Çıktı dizini yolu bir dosya olamaz: {output_dir}")
     parser = detect_parser(input_file)
     statement = parser.parse(input_file)
     engine = RuleEngine.from_file(rules_path)
@@ -99,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
             review=args.review,
             rules_path=args.rules,
         )
-    except (FileNotFoundError, ValueError, NotImplementedError) as exc:
+    except (FileNotFoundError, ValueError, NotImplementedError, OSError, yaml.YAMLError) as exc:
         print(f"Hata: {exc}", file=sys.stderr)
         return 1
 

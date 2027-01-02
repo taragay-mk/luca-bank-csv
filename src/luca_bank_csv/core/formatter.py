@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import math
+import os
 import re
+import tempfile
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -36,7 +39,16 @@ def format_turkish_date(value: date) -> str:
 
 def format_turkish_amount(amount: Decimal | int | float | str) -> str:
     """Format a monetary amount using Turkish separators (e.g. ``1.250,50``, ``-850,00``)."""
-    dec = amount if isinstance(amount, Decimal) else Decimal(str(amount))
+    if isinstance(amount, bool):
+        raise ValueError(f"Geçersiz parasal değer (bool): {amount!r}")
+    if isinstance(amount, float) and not math.isfinite(amount):
+        raise ValueError(f"Sonlu olmayan parasal değer reddedildi: {amount!r}")
+    try:
+        dec = amount if isinstance(amount, Decimal) else Decimal(str(amount))
+    except InvalidOperation as exc:
+        raise ValueError(f"Geçersiz parasal değer: {amount!r}") from exc
+    if not dec.is_finite():
+        raise ValueError(f"Sonlu olmayan parasal değer reddedildi: {amount!r}")
     quantized = dec.quantize(_QUANT, rounding=ROUND_HALF_UP)
 
     if quantized == 0:
@@ -91,10 +103,24 @@ def render_luca_csv(rows: list[ProcessedTransaction]) -> bytes:
     return payload.encode(ENCODING, errors="replace")
 
 
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
+    if path.exists() and path.is_dir():
+        raise ValueError(f"Çıktı yolu bir dizin olamaz: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, suffix=".tmp.csv")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        tmp_path.write_bytes(data)
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def write_luca_csv(rows: list[ProcessedTransaction], output_path: Path) -> Path:
     """Write processed transactions to a Luca-compatible CSV file."""
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_bytes(render_luca_csv(rows))
+    _write_bytes_atomic(output_path, render_luca_csv(rows))
     return output_path
 
 
@@ -111,6 +137,7 @@ def write_review_csv(rows: list[ProcessedTransaction], main_output_path: Path) -
             strip_control_chars(
                 tx.raw_description.replace("\r", " ")
                 .replace("\n", " ")
+                .replace("\t", " ")
                 .replace(DELIMITER, " ")
                 .strip()
             )
@@ -118,6 +145,5 @@ def write_review_csv(rows: list[ProcessedTransaction], main_output_path: Path) -
         rule = sanitize_cp1254(tx.matched_rule)
         lines.append(DELIMITER.join((date_str, amount_str, doc_no, desc, raw_desc, rule)))
     payload = sanitize_cp1254(LINE_ENDING.join(lines) + LINE_ENDING)
-    review_path.parent.mkdir(parents=True, exist_ok=True)
-    review_path.write_bytes(payload.encode(ENCODING, errors="replace"))
+    _write_bytes_atomic(review_path, payload.encode(ENCODING, errors="replace"))
     return review_path
