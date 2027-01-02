@@ -23,6 +23,10 @@ from luca_bank_csv.core.cleaner import (
 )
 
 DEFAULT_LOCAL_RULES_FILE = "rules.local.yaml"
+MAX_RULES_FILE_BYTES = 1024 * 1024
+_PLACEHOLDER_RE = re.compile(r"\{([A-Za-z0-9_]+)\}")
+_VALID_MATCH_TYPES = frozenset({"regex", "contains"})
+_VALID_DIRECTIONS = frozenset({"any", "in", "out"})
 
 _PERIOD_RE = re.compile(
     r"\b("
@@ -110,48 +114,69 @@ class LocalRule:
         return self.compiled.search(text) or False
 
 
+def _parse_local_rule(entry: Any) -> LocalRule | None:
+    if not isinstance(entry, dict):
+        return None
+    pattern = str(entry.get("pattern", "")).strip()
+    template = str(entry.get("template", "")).strip()
+    if not pattern or not template:
+        return None
+    name = str(entry.get("name", "CUSTOM")).strip() or "CUSTOM"
+    match_type = str(entry.get("match_type", "regex")).strip().lower()
+    if match_type not in _VALID_MATCH_TYPES:
+        raise ValueError(f"Geçersiz match_type ({name}): {match_type!r}")
+    direction = str(entry.get("direction", "any")).strip().lower()
+    if direction not in _VALID_DIRECTIONS:
+        raise ValueError(f"Geçersiz direction ({name}): {direction!r}")
+    try:
+        compiled = (
+            re.compile(pattern, re.IGNORECASE | re.UNICODE) if match_type != "contains" else None
+        )
+    except re.error as exc:
+        raise ValueError(f"Geçersiz regex deseni ({name}): {exc}") from exc
+    return LocalRule(
+        name=name,
+        pattern=pattern,
+        template=template,
+        match_type=match_type,
+        direction=direction,
+        compiled=compiled,
+    )
+
+
 def load_local_rules(path: Path | None = None) -> list[LocalRule]:
     """Load optional local override rules from YAML.
 
     If ``path`` is ``None``, looks for ``rules.local.yaml`` in the current working directory.
-    Returns an empty list if the file does not exist.
+    Returns an empty list if the default file does not exist; raises ``FileNotFoundError``
+    if an explicit ``path`` does not exist.
     """
     target = path if path is not None else Path.cwd() / DEFAULT_LOCAL_RULES_FILE
     if not target.is_file():
+        if path is not None:
+            raise FileNotFoundError(f"Yerel kural dosyası bulunamadı: {target}")
         return []
+    if target.stat().st_size > MAX_RULES_FILE_BYTES:
+        raise ValueError(
+            f"Yerel kural dosyası boyut sınırını ({MAX_RULES_FILE_BYTES // 1024} KiB) aştı: "
+            f"{target.name}"
+        )
 
     data = yaml.safe_load(target.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
+    if data is None:
         return []
+    if not isinstance(data, dict):
+        raise ValueError(f"Yerel kural dosyası bir YAML sözlüğü olmalıdır: {target.name}")
 
     raw_overrides = data.get("overrides", [])
     if not isinstance(raw_overrides, list):
-        return []
+        raise ValueError(f"'overrides' alanı liste olmalıdır: {target.name}")
 
     rules: list[LocalRule] = []
     for entry in raw_overrides:
-        if not isinstance(entry, dict):
-            continue
-        pattern = str(entry.get("pattern", "")).strip()
-        template = str(entry.get("template", "")).strip()
-        if not pattern or not template:
-            continue
-        name = str(entry.get("name", "CUSTOM")).strip() or "CUSTOM"
-        match_type = str(entry.get("match_type", "regex")).strip().lower()
-        direction = str(entry.get("direction", "any")).strip().lower()
-        compiled = (
-            re.compile(pattern, re.IGNORECASE | re.UNICODE) if match_type != "contains" else None
-        )
-        rules.append(
-            LocalRule(
-                name=name,
-                pattern=pattern,
-                template=template,
-                match_type=match_type,
-                direction=direction,
-                compiled=compiled,
-            )
-        )
+        parsed = _parse_local_rule(entry)
+        if parsed is not None:
+            rules.append(parsed)
     return rules
 
 
@@ -225,11 +250,7 @@ def _render_template(
         for idx, group in enumerate(match.groups(), start=1):
             context[f"group{idx}"] = group or ""
 
-    class _SafeDict(dict[str, Any]):
-        def __missing__(self, key: str) -> str:
-            return ""
-
-    return template.format_map(_SafeDict(context))
+    return _PLACEHOLDER_RE.sub(lambda m: str(context.get(m.group(1), "")), template)
 
 
 def _match_pos_rule(searchable: str) -> str | None:

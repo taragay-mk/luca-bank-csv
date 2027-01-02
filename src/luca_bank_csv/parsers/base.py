@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -159,11 +160,15 @@ def parse_amount(value: Any) -> Decimal | None:
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError(f"Sonlu olmayan parasal değer reddedildi: {value!r}")
         return value
     if isinstance(value, int):
         return Decimal(value)
     if isinstance(value, float):
-        return None if value != value else Decimal(str(value))
+        if not math.isfinite(value):
+            raise ValueError(f"Sonlu olmayan parasal değer reddedildi: {value!r}")
+        return Decimal(str(value))
 
     text = _CURRENCY_SUFFIX_RE.sub("", normalize_whitespace(str(value))).strip()
     text, negative = _extract_sign(text)
@@ -176,4 +181,6 @@ def parse_amount(value: Any) -> Decimal | None:
         dec = Decimal(normalized)
     except InvalidOperation:
         return None
+    if not dec.is_finite():
+        raise ValueError(f"Sonlu olmayan parasal değer reddedildi: {value!r}")
     return -abs(dec) if negative else dec

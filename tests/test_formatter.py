@@ -6,6 +6,9 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
+
+from luca_bank_csv.core.doc_no import normalize_doc_no
 from luca_bank_csv.core.formatter import (
     CSV_HEADER,
     ENCODING,
@@ -163,3 +166,18 @@ def test_formatter_outputs_edefter_safe_rows() -> None:
     assert "A ve B" in cols[3]
     for ch in ("<", ">", "&", "{", "}", "|", "\x02", "\ufeff", "\u200b"):
         assert ch not in cols[3]
+
+
+def test_amount_and_doc_no_reject_non_finite() -> None:
+    for bad in (float("nan"), float("inf"), float("-inf"), Decimal("NaN"), Decimal("Infinity")):
+        with pytest.raises(ValueError, match="Sonlu olmayan"):
+            format_turkish_amount(bad)
+    with pytest.raises(ValueError, match="bool"):
+        format_turkish_amount(True)
+    with pytest.raises(ValueError):
+        format_turkish_amount("abc")
+
+    assert normalize_doc_no(float("inf")) == ""
+    assert normalize_doc_no(float("-inf")) == ""
+    assert normalize_doc_no(Decimal("NaN")) == ""
+    assert normalize_doc_no(Decimal("Infinity")) == ""
