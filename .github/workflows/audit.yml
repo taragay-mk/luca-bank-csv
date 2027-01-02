@@ -1,0 +1,30 @@
+name: Monthly Security Audit
+
+on:
+  schedule:
+    - cron: "0 6 1 * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/audit.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Export dependencies
+        run: uv export --no-hashes --no-emit-project --no-dev --output-file /tmp/requirements-audit.txt
+
+      - name: Run pip-audit
+        run: uvx pip-audit -r /tmp/requirements-audit.txt --strict
