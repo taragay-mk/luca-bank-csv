@@ -12,6 +12,7 @@ rules.local.yaml
 # Python / virtualenv / tooling
 .venv/
 venv/
+uv.lock
 __pycache__/
 *.py[cod]
 *$py.class
